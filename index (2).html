@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Калькулятор себестоимости продуктов</title>
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--text:#1e293b;--muted:#64748b;--accent:#2563eb;--border:#dbe2ef;--danger:#dc2626}
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,sans-serif;background:var(--bg);color:var(--text);padding:24px 14px}
+main{max-width:1000px;margin:auto}
+h1{margin:0 0 8px;font-size:clamp(24px,4vw,32px)}
+.sub{color:var(--muted);margin:0 0 22px;line-height:1.5}
+.card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px;margin-bottom:18px;box-shadow:0 6px 24px #1725540a}
+h2{font-size:20px;margin:0 0 16px}
+label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+input{width:100%;min-width:0;padding:10px;border:1px solid var(--border);border-radius:9px;font-size:15px;background:#fff;color:var(--text)}
+input:focus{outline:2px solid #bfdbfe;border-color:var(--accent)}
+.component-row{display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr auto;gap:10px;align-items:end;margin:12px 0}
+.component-row .remove{padding:10px 12px;border:0;border-radius:9px;background:#fee2e2;color:var(--danger);cursor:pointer}
+.fields-head{display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr auto;gap:10px}
+button{padding:11px 15px;border:0;border-radius:10px;background:var(--accent);color:white;font-size:14px;cursor:pointer}
+button:hover{background:#1d4ed8}
+button.secondary{background:#e2e8f0;color:#1e293b}
+button.secondary:hover{background:#cbd5e1}
+button.danger{background:#fee2e2;color:var(--danger)}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.total{background:#eff6ff;border-radius:12px;padding:18px;margin-top:18px}
+.total small{display:block;color:#1d4ed8;margin-bottom:5px}
+.amount{font-size:32px;font-weight:700;color:#1d4ed8}
+.saved-list{display:grid;gap:10px}
+.saved-item{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#f8fafc;border:1px solid var(--border);padding:12px;border-radius:10px}
+.saved-item strong{display:block}
+.saved-item span{font-size:13px;color:var(--muted)}
+.saved-actions{display:flex;gap:8px;flex-wrap:wrap}
+.note{font-size:13px;color:var(--muted);line-height:1.5}
+.empty{color:var(--muted);font-size:14px}
+@media(max-width:700px){
+ .component-row,.fields-head{grid-template-columns:1fr 1fr}
+ .fields-head{display:none}
+ .component-row>div:first-child{grid-column:1/-1}
+ .component-row .remove{grid-column:1/-1}
+ .saved-item{align-items:flex-start;flex-direction:column}
+}
+</style>
+</head>
+<body>
+<main>
+<h1>Калькулятор себестоимости</h1>
+<p class="sub">Создавайте продукты и добавляйте в каждый несколько компонентов. Расчёты и сохранённые продукты остаются в этом браузере на вашем устройстве.</p>
+
+<section class="card">
+<h2 id="editorTitle">Создать новый продукт</h2>
+<label for="productName">Название продукта / блюда</label>
+<input id="productName" placeholder="Например, бургер">
+<div style="margin-top:20px">
+ <div class="fields-head">
+  <label>Название компонента</label><label>Количество</label><label>Цена (₽)</label><label>Количество за эту цену</label><span></span>
+ </div>
+ <div id="components"></div>
+</div>
+<div class="actions">
+<button id="addComponent" type="button">＋ Добавить компонент</button>
+<button id="saveProduct" type="button">Сохранить продукт</button>
+<button class="secondary" id="clearForm" type="button">Очистить форму</button>
+</div>
+<div class="total">
+ <small>Общая себестоимость продукта</small>
+ <div class="amount" id="totalCost">0,00 ₽</div>
+ <div id="totalInfo" class="note">Добавьте компоненты для расчёта.</div>
+</div>
+<p class="note">Для каждого компонента укажите, сколько вы используете, цену закупки и объём/вес, за который заплачена эта цена. Например: курица — 20 г, цена 400 ₽, количество за эту цену 1000 г.</p>
+</section>
+
+<section class="card">
+<h2>Сохранённые продукты</h2>
+<div id="savedProducts" class="saved-list"><p class="empty">Пока нет сохранённых продуктов.</p></div>
+<p class="note">Хранение выполняется в localStorage вашего браузера. Продукты доступны при повторном открытии этого HTML-файла в том же браузере и на том же устройстве.</p>
+</section>
+</main>
+<script>
+const STORAGE_KEY = 'costCalculatorProducts_v1';
+const componentsEl = document.getElementById('components');
+const productNameEl = document.getElementById('productName');
+let editingId = null;
+
+const number = v => Math.max(0, Number(v) || 0);
+const money = v => v.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+const quantity = v => v.toLocaleString('ru-RU',{maximumFractionDigits:3});
+
+function createComponent(data={name:'',used:0,price:0,pack:0}) {
+ const row=document.createElement('div');
+ row.className='component-row';
+ row.innerHTML=`
+  <div><label>Название компонента</label><input class="c-name" placeholder="Курица" value=""></div>
+  <div><label>Количество</label><input class="c-used" type="number" min="0" step="any" placeholder="20" value=""></div>
+  <div><label>Цена (₽)</label><input class="c-price" type="number" min="0" step="any" placeholder="400" value=""></div>
+  <div><label>Количество за эту цену</label><input class="c-pack" type="number" min="0" step="any" placeholder="1000" value=""></div>
+  <button type="button" class="remove" title="Удалить компонент">✕</button>`;
+ row.querySelector('.c-name').value=data.name??'';
+ row.querySelector('.c-used').value=data.used??0;
+ row.querySelector('.c-price').value=data.price??0;
+ row.querySelector('.c-pack').value=data.pack??0;
+ row.querySelectorAll('input').forEach(input=>input.addEventListener('input',calculate));
+ row.querySelector('.remove').addEventListener('click',()=>{row.remove();calculate();});
+ componentsEl.appendChild(row);
+ calculate();
+}
+function readComponents(){
+ return [...componentsEl.querySelectorAll('.component-row')].map(row=>({
+  name:row.querySelector('.c-name').value.trim(),
+  used:number(row.querySelector('.c-used').value),
+  price:number(row.querySelector('.c-price').value),
+  pack:number(row.querySelector('.c-pack').value)
+ }));
+}
+function componentCost(c){return c.pack>0 ? c.price*c.used/c.pack : 0;}
+function calculate(){
+ const comps=readComponents();
+ const total=comps.reduce((sum,c)=>sum+componentCost(c),0);
+ document.getElementById('totalCost').textContent=money(total)+' ₽';
+ const valid=comps.filter(c=>c.pack>0);
+ document.getElementById('totalInfo').textContent=valid.length
+  ? `Компонентов: ${comps.length}. Себестоимость рассчитана по заполненным количествам.`
+  : 'Добавьте компоненты и укажите количество за закупочную цену.';
+}
+function getProducts(){try{return JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]')}catch{return []}}
+function setProducts(items){localStorage.setItem(STORAGE_KEY,JSON.stringify(items))}
+function clearForm(){
+ editingId=null; productNameEl.value=''; componentsEl.innerHTML='';
+ document.getElementById('editorTitle').textContent='Создать новый продукт';
+ document.getElementById('saveProduct').textContent='Сохранить продукт';
+ createComponent(); calculate();
+}
+function saveProduct(){
+ const name=productNameEl.value.trim();
+ const components=readComponents();
+ if(!name){alert('Введите название продукта.');productNameEl.focus();return;}
+ if(!components.length){alert('Добавьте хотя бы один компонент.');return;}
+ if(components.some(c=>!c.name)){alert('Укажите название каждого компонента.');return;}
+ if(components.some(c=>c.pack<=0)){alert('В поле «Количество за эту цену» должно быть число больше нуля.');return;}
+ const products=getProducts();
+ const product={id:editingId||String(Date.now()),name,components,total:components.reduce((s,c)=>s+componentCost(c),0),updatedAt:new Date().toISOString()};
+ const index=products.findIndex(p=>p.id===product.id);
+ if(index>=0)products[index]=product;else products.unshift(product);
+ setProducts(products);renderSaved();clearForm();
+}
+function editProduct(id){
+ const p=getProducts().find(x=>x.id===id);if(!p)return;
+ editingId=p.id;productNameEl.value=p.name;componentsEl.innerHTML='';
+ p.components.forEach(createComponent);
+ document.getElementById('editorTitle').textContent='Редактировать продукт';
+ document.getElementById('saveProduct').textContent='Сохранить изменения';
+ calculate();window.scrollTo({top:0,behavior:'smooth'});
+}
+function deleteProduct(id){
+ if(!confirm('Удалить сохранённый продукт?'))return;
+ setProducts(getProducts().filter(p=>p.id!==id));renderSaved();
+}
+function renderSaved(){
+ const list=document.getElementById('savedProducts');const products=getProducts();
+ if(!products.length){list.innerHTML='<p class="empty">Пока нет сохранённых продуктов.</p>';return;}
+ list.innerHTML='';
+ products.forEach(p=>{
+  const item=document.createElement('div');item.className='saved-item';
+  const info=document.createElement('div');
+  const strong=document.createElement('strong');strong.textContent=p.name;
+  const span=document.createElement('span');span.textContent=`${p.components.length} компонентов · ${money(p.total)} ₽`;
+  info.append(strong,span);
+  const actions=document.createElement('div');actions.className='saved-actions';
+  const edit=document.createElement('button');edit.className='secondary';edit.textContent='Открыть / изменить';edit.onclick=()=>editProduct(p.id);
+  const del=document.createElement('button');del.className='danger';del.textContent='Удалить';del.onclick=()=>deleteProduct(p.id);
+  actions.append(edit,del);item.append(info,actions);list.appendChild(item);
+ });
+}
+document.getElementById('addComponent').addEventListener('click',()=>createComponent());
+document.getElementById('saveProduct').addEventListener('click',saveProduct);
+document.getElementById('clearForm').addEventListener('click',clearForm);
+createComponent({name:'Курица',used:20,price:400,pack:1000});
+renderSaved();calculate();
+</script>
+</body>
+</html>
